@@ -3,7 +3,7 @@
 --   wget run https://raw.githubusercontent.com/<USER>/<REPO>/<KANAL>/installer/installer.lua
 -- Passe REPO und CHANNEL unten an dein GitHub-Repository an.
 
-local REPO    = "DEIN-USER/powercore"   -- GitHub "user/repo"
+local REPO    = "JearnLava/powercore"   -- GitHub "user/repo"
 local CHANNEL = "main"                  -- Branch: main (jetzt), spaeter stable | beta | development
 local ROOT    = "/powercore"
 local VERSION = "1.0.0"
