@@ -1,7 +1,7 @@
 -- Dateiliste fuer den Installer. Pfade relativ zum Repository-Root.
 -- Jedes Geraet bekommt "common" plus die Dateien seines Profils.
 return {
-  version = "1.0.0",
+  version = "1.1.0",
 
   common = {
     "core/startup.lua",
@@ -11,6 +11,7 @@ return {
     "libraries/validation.lua",
     "libraries/network.lua",
     "protocol/pcrp.lua",
+    "services/updates.lua",
   },
 
   profiles = {

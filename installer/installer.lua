@@ -109,7 +109,7 @@ local function chooseType()
   return TYPES[n]
 end
 
-local function configure(deviceType)
+local function configure(deviceType, version)
   say("")
   say("[4/6] Geraet konfigurieren", colors.cyan)
 
@@ -120,7 +120,7 @@ local function configure(deviceType)
   end):upper()
 
   local cfg = {
-    version     = VERSION,
+    version     = version,
     channel     = CHANNEL,
     repo        = REPO,
     deviceId    = id,
@@ -162,7 +162,7 @@ say("  Version im Repository: " .. tostring(manifest.version), colors.lime)
 
 say("[3/6] Geraetetyp waehlen", colors.cyan)
 local deviceType = chooseType()
-local cfg = configure(deviceType)
+local cfg = configure(deviceType, manifest.version)
 
 say("")
 say("Zusammenfassung:", colors.cyan)
@@ -194,9 +194,11 @@ say("[6/6] Konfiguration speichern ...", colors.cyan)
 local f = fs.open(fs.combine(ROOT, "config/device.cfg"), "w")
 f.write(textutils.serialize(cfg)); f.close()
 
--- Autostart
+-- Autostart und 'update'-Befehl
 local s = fs.open("/startup.lua", "w")
 s.write('shell.run("/powercore/core/startup.lua")\n'); s.close()
+local u = fs.open("/update.lua", "w")
+u.write('shell.run("/powercore/services/updates.lua", ...)\n'); u.close()
 if os.setComputerLabel then os.setComputerLabel(cfg.deviceId) end
 
 say("")
