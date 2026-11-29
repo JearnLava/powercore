@@ -23,6 +23,11 @@ logger.info(("Typ: %s | Name: %s | CC-ID: %d"):format(cfg.deviceType, cfg.name, 
 while true do
   local runOk, runErr = pcall(kernel.run, cfg)
   if runOk then break end
+  -- Strg+T (Terminated) soll POWERCORE wirklich beenden und nicht neu starten
+  if tostring(runErr):find("Terminated", 1, true) then
+    logger.info("Beendet (Strg+T). Mit 'reboot' neu starten.")
+    return
+  end
   logger.error("Kernel abgestuerzt: " .. tostring(runErr))
   logger.info("Neustart in 5 s ...")
   sleep(5)

@@ -282,8 +282,12 @@ function Node:_flushAlarms()
 end
 
 --- Meldet einen Alarm. Ist keine Verbindung da, wird er zwischengespeichert (max. 20).
-function Node:sendAlarm(code, text)
-  table.insert(self.alarmQueue, { code = code, text = text, time = os.epoch and os.epoch("utc") or 0 })
+--- `source` (optional): Kennung des urspruenglichen Melders, z. B. bei weitergeleiteten Alarmen.
+function Node:sendAlarm(code, text, source)
+  table.insert(self.alarmQueue, {
+    code = code, text = text, source = source or self.id,
+    time = os.epoch and os.epoch("utc") or 0,
+  })
   while #self.alarmQueue > 20 do table.remove(self.alarmQueue, 1) end
   self:_flushAlarms()
 end

@@ -14,8 +14,13 @@ return {
   },
 
   profiles = {
-    GENERATOR = {},  -- Phase 4: devices/generator/...
-    HALL      = {},  -- Phase 5: devices/hall/...
+    GENERATOR = {
+      "devices/generator/main.lua",
+      "devices/generator/drivers/simulated.lua",
+    },
+    HALL      = {
+      "devices/hall/main.lua",
+    },
     SCADA     = {},  -- Phase 6: devices/scada/...
   },
 }
