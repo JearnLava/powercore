@@ -1,14 +1,15 @@
--- POWERCORE Update Service
---   update            laedt Aenderungen und installiert sie, danach Neustart
---   update check      zeigt nur, was sich aendern wuerde
---   update <branch>   wechselt den Kanal (main, stable, beta, development) und aktualisiert
+-- POWERCORE Update Service (Kommando 'update')
+--   update               installiert Aenderungen, danach Neustart
+--   update check         zeigt nur, was sich aendern wuerde
+--   update status        zeigt Version, Kanal und Update-Modus
+--   update mode auto     Updates automatisch installieren
+--   update mode manual   Updates nur auf Befehl installieren (Standard)
+--   update <branch>      Kanal wechseln (main, stable, beta, development) und aktualisieren
 --
 -- Kennung, Geraetetyp und alle Dateien in config/, database/ und logs/ bleiben erhalten.
--- Erststart auf Geraeten ohne Updater:
+-- Erststart auf Geraeten ohne dieses Kommando:
 --   wget run https://raw.githubusercontent.com/JearnLava/powercore/main/services/updates.lua
-local ROOT = "/powercore"
-local DEFAULT_REPO = "JearnLava/powercore"
-local DEFAULT_CHANNEL = "main"
+package.path = "/powercore/?.lua;" .. package.path
 
 local args = { ... }
 
@@ -20,114 +21,92 @@ end
 
 local function fail(msg)
   say("[FEHLER] " .. msg, colors.red)
-  return false
 end
 
-local function readFile(path)
-  if not fs.exists(path) or fs.isDir(path) then return nil end
-  local f = fs.open(path, "r")
-  local data = f.readAll(); f.close()
-  return data
-end
-
-local function writeFile(path, data)
-  local f = fs.open(path, "w")
-  f.write(data); f.close()
+-- Bibliothek laden; auf Geraeten ohne Updater-Bibliothek zuerst von GitHub holen
+local function loadLibrary()
+  local ok, lib = pcall(require, "libraries.updater")
+  if ok then return lib end
+  if not http then return nil, "HTTP-API ist deaktiviert" end
+  local text
+  local cfgFile = fs.exists("/powercore/config/device.cfg") and fs.open("/powercore/config/device.cfg", "r")
+  local cfg = cfgFile and textutils.unserialize(cfgFile.readAll()) or {}
+  if cfgFile then cfgFile.close() end
+  local url = ("https://raw.githubusercontent.com/%s/%s/libraries/updater.lua?t=%s"):format(
+    cfg.repo or "JearnLava/powercore", cfg.channel or "main", tostring(os.epoch and os.epoch("utc") or 0))
+  local r = http.get(url)
+  if not r then return nil, "libraries/updater.lua nicht ladbar" end
+  text = r.readAll(); r.close()
+  if not load(text, "=libraries/updater.lua") then return nil, "libraries/updater.lua fehlerhaft" end
+  local f = fs.open("/powercore/libraries/updater.lua", "w")
+  f.write(text); f.close()
+  package.loaded["libraries.updater"] = nil
+  local ok2, lib2 = pcall(require, "libraries.updater")
+  if not ok2 then return nil, tostring(lib2) end
+  return lib2
 end
 
 local function main()
-  -- Gesicherte Konfiguration lesen
-  local cfgText = readFile(ROOT .. "/config/device.cfg")
-  local cfg = cfgText and textutils.unserialize(cfgText)
-  if type(cfg) ~= "table" or not cfg.deviceType then
-    return fail("Kein POWERCORE-Geraet eingerichtet. Zuerst den Installer ausfuehren.")
+  local updater, lerr = loadLibrary()
+  if not updater then fail(lerr) return end
+
+  local cfg = updater.loadCfg()
+  if not cfg then
+    fail("Kein POWERCORE-Geraet eingerichtet. Zuerst den Installer ausfuehren.")
+    return
+  end
+
+  -- Einstellungen und Status
+  if args[1] == "status" then
+    say(("Geraet:   %s (%s)"):format(tostring(cfg.deviceId), cfg.deviceType))
+    say(("Version:  %s   Kanal: %s"):format(tostring(cfg.version), tostring(cfg.channel or updater.DEFAULT_CHANNEL)))
+    say("Modus:    " .. (cfg.updateMode == "auto" and "automatisch" or "manuell"))
+    local ok, info = updater.quickCheck(cfg)
+    if ok then
+      say(info.available and ("Update verfuegbar: " .. tostring(info.latest)) or "Bereits aktuell.",
+        info.available and colors.yellow or colors.lime)
+    else
+      fail(info)
+    end
+    return
+  elseif args[1] == "mode" then
+    if args[2] ~= "auto" and args[2] ~= "manual" then
+      fail("Benutzung: update mode auto | manual")
+      return
+    end
+    cfg.updateMode = args[2]
+    updater.saveCfg(cfg)
+    say("Update-Modus: " .. (args[2] == "auto" and "automatisch" or "manuell"), colors.lime)
+    return
   end
 
   local checkOnly, branch = false, nil
   for _, a in ipairs(args) do
     if a == "check" then checkOnly = true else branch = a end
   end
-  local repo = cfg.repo or DEFAULT_REPO
-  local channel = branch or cfg.channel or DEFAULT_CHANNEL
-  local base = ("https://raw.githubusercontent.com/%s/%s/"):format(repo, channel)
-
-  if not http then return fail("HTTP-API ist deaktiviert") end
-
-  local stamp = tostring(os.epoch and os.epoch("utc") or os.clock())
-  local function download(path)
-    -- Zeitstempel umgeht den Zwischenspeicher von GitHub
-    local r, err = http.get(base .. path .. "?t=" .. stamp)
-    if not r then return nil, err end
-    local data = r.readAll(); r.close()
-    return data
-  end
+  local channel = branch or cfg.channel or updater.DEFAULT_CHANNEL
 
   say(("POWERCORE Update  [%s] %s  Kanal: %s"):format(cfg.deviceId or "?", cfg.deviceType, channel), colors.yellow)
+  local plan, err = updater.prepare(cfg, channel)
+  if not plan then fail(err) return end
+  say(("Installiert: %s   Verfuegbar: %s"):format(tostring(cfg.version), tostring(plan.manifest.version)))
 
-  local manifestText, err = download("manifest.lua")
-  if not manifestText then return fail("manifest.lua nicht ladbar: " .. tostring(err)) end
-  local mf = load(manifestText, "=manifest", "t", {})
-  local okm, manifest = pcall(mf or function() error("defekt") end)
-  if not okm or type(manifest) ~= "table" then return fail("manifest.lua ist fehlerhaft") end
-
-  say(("Installiert: %s   Verfuegbar: %s"):format(tostring(cfg.version), tostring(manifest.version)))
-
-  -- Alle Dateien erst laden und pruefen, bevor irgendetwas ersetzt wird
-  local files = {}
-  for _, f in ipairs(manifest.common) do files[#files + 1] = f end
-  for _, f in ipairs(manifest.profiles[cfg.deviceType] or {}) do files[#files + 1] = f end
-
-  local changes = {}
-  for _, path in ipairs(files) do
-    local data, derr = download(path)
-    if not data then return fail(("%s nicht ladbar: %s"):format(path, tostring(derr))) end
-    if #data == 0 then return fail(path .. " ist leer") end
-    if path:match("%.lua$") then
-      local chunk, serr = load(data, "=" .. path)
-      if not chunk then return fail(("%s hat einen Syntaxfehler: %s"):format(path, tostring(serr))) end
-    end
-    if readFile(fs.combine(ROOT, path)) ~= data then
-      changes[#changes + 1] = { path = path, data = data }
-    end
-  end
-
-  local versionChanged = cfg.version ~= manifest.version or cfg.channel ~= channel
-  if #changes == 0 and not versionChanged then
+  if #plan.changes == 0 and not plan.versionChanged then
     say("Bereits aktuell.", colors.lime)
-    return true, "current"
+    return
   end
-
-  say(#changes .. " Datei(en) geaendert:")
-  for _, c in ipairs(changes) do say("  " .. c.path) end
+  say(#plan.changes .. " Datei(en) geaendert:")
+  for _, c in ipairs(plan.changes) do say("  " .. c.path) end
   if checkOnly then
     say("Nur Pruefung, nichts installiert. Mit 'update' installieren.", colors.cyan)
-    return true, "checked"
+    return
   end
 
-  -- Installieren; alte Dateien landen in /powercore/backup
-  for _, c in ipairs(changes) do
-    local target = fs.combine(ROOT, c.path)
-    local old = readFile(target)
-    if old then writeFile(fs.combine(ROOT, "backup/" .. c.path), old) end
-    writeFile(target, c.data)
-  end
-
-  cfg.version, cfg.channel, cfg.repo = manifest.version, channel, repo
-  writeFile(ROOT .. "/config/device.cfg", textutils.serialize(cfg))
-
-  -- Autostart und 'update'-Befehl sicherstellen
-  if not fs.exists("/startup.lua") then
-    writeFile("/startup.lua", 'shell.run("/powercore/core/startup.lua")\n')
-  end
-  writeFile("/update.lua", 'shell.run("/powercore/services/updates.lua", ...)\n')
-
-  say("Update installiert: Version " .. tostring(manifest.version), colors.lime)
-  return true, "updated"
-end
-
-local ok, result = main()
-if ok and result == "updated" then
+  updater.apply(cfg, plan)
+  say("Update installiert: Version " .. tostring(plan.manifest.version), colors.lime)
   say("Neustart in 3 s ...", colors.cyan)
   sleep(3)
   os.reboot()
 end
+
+main()

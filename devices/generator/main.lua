@@ -3,6 +3,7 @@
 -- ohne Verbindung zur Halle weiterlaufen.
 local logger  = require("core.logger")
 local network = require("libraries.network")
+local updater = require("libraries.updater")
 
 local M = {}
 
@@ -114,7 +115,7 @@ end
 ----------------------------------------------------------------------
 -- Lokale Anzeige (einfach, bis die UI-Engine steht)
 ----------------------------------------------------------------------
-local function draw(ctrl, node)
+local function draw(ctrl, node, upd)
   if not term then return end
   local st = ctrl:status()
   term.clear(); term.setCursorPos(1, 1)
@@ -125,6 +126,12 @@ local function draw(ctrl, node)
   print(("Spannung: %d V"):format(st.voltage))
   print(("Leistung: %d kW"):format(st.power))
   print(("Temp.:    %.1f C"):format(st.temperature))
+  local u = upd:summary()
+  if u.installing then
+    print("Update wird installiert ...")
+  elseif u.available then
+    print(("Update %s verfuegbar (%s): 'update'"):format(tostring(u.latest), u.mode))
+  end
 end
 
 ----------------------------------------------------------------------
@@ -140,9 +147,25 @@ function M.run(cfg)
   logger.info("Wired Modem erkannt: " .. modem)
 
   local ctrl = M.new(cfg)
+  -- Neustart fuers Update nur, wenn der Generator nicht in Betrieb ist
+  local upd = updater.new(cfg, {
+    log = logger,
+    canRestart = function()
+      local s = ctrl.state
+      return s ~= "STARTING" and s ~= "RUNNING" and s ~= "STOPPING"
+    end,
+  })
   local node = network.new(cfg, {
-    getStatus = function() return ctrl:status() end,
-    onCommand = function(action, params) return ctrl:command(action, params) end,
+    getStatus = function()
+      local st = ctrl:status()
+      st.update = upd:summary()
+      return st
+    end,
+    onCommand = function(action, params)
+      local handled, ok, info = upd:command(action, params)
+      if handled then return ok, info end
+      return ctrl:command(action, params)
+    end,
     onLink = function(event) if event == "connected" then logger.info("Datenuebertragung aktiv") end end,
   })
   ctrl.onAlarm = function(code, text) node:sendAlarm(code, text) end
@@ -155,11 +178,11 @@ function M.run(cfg)
       local ok, e = pcall(ctrl.step, ctrl, now - last)
       if not ok then logger.error("Steuerfehler: " .. tostring(e)) end
       last = now
-      draw(ctrl, node)
+      draw(ctrl, node, upd)
     end
   end
 
-  parallel.waitForAny(function() node:run() end, loop)
+  parallel.waitForAny(function() node:run() end, loop, function() upd:loop() end)
 end
 
 return M

@@ -3,6 +3,7 @@
 -- Das Geraet meldet sich per PCRP an, sendet Dummy-Status und beantwortet PING.
 local logger  = require("core.logger")
 local network = require("libraries.network")
+local updater = require("libraries.updater")
 
 local M = {}
 
@@ -23,9 +24,12 @@ local function diagnostic(cfg)
   end
   logger.info("Wired Modem erkannt: " .. modem)
 
+  local upd = updater.new(cfg, { log = logger })
   local node = network.new(cfg, {
-    getStatus = function() return { opState = "STANDBY", diagnostic = true } end,
-    onCommand = function(action)
+    getStatus = function() return { opState = "STANDBY", diagnostic = true, update = upd:summary() } end,
+    onCommand = function(action, params)
+      local handled, ok, info = upd:command(action, params)
+      if handled then return ok, info end
       if action == "PING" then return true, "PONG" end
       return false, "UNSUPPORTED"
     end,
@@ -51,11 +55,9 @@ local function diagnostic(cfg)
     end
   end
 
-  if cfg.deviceType == "SCADA" then
-    parallel.waitForAny(function() node:run() end, pinger)
-  else
-    node:run()
-  end
+  local tasks = { function() node:run() end, function() upd:loop() end }
+  if cfg.deviceType == "SCADA" then tasks[#tasks + 1] = pinger end
+  parallel.waitForAny(table.unpack(tasks))
 end
 
 function M.run(cfg)

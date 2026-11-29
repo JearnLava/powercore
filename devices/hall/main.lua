@@ -3,13 +3,14 @@
 -- meldet alles an die zentrale SCADA weiter.
 local logger  = require("core.logger")
 local network = require("libraries.network")
+local updater = require("libraries.updater")
 
 local M = {}
 local Hall = {}
 Hall.__index = Hall
 
 function M.new(cfg)
-  return setmetatable({ cfg = cfg, node = nil, alarms = {} }, Hall)
+  return setmetatable({ cfg = cfg, node = nil, alarms = {}, updater = nil }, Hall)
 end
 
 function Hall:attach(node) self.node = node end
@@ -27,7 +28,7 @@ local function describe(child)
     opState = online and (d.opState or "UNKNOWN") or "COMM-LOST",
     rpm = d.rpm or 0, voltage = d.voltage or 0,
     power = online and (d.power or 0) or 0,
-    temperature = d.temperature or 0, fault = d.fault, source = d.source,
+    temperature = d.temperature or 0, fault = d.fault, source = d.source, update = d.update,
   }
 end
 
@@ -55,7 +56,7 @@ end
 --- Statusdaten fuer die SCADA
 function Hall:status()
   return { hall = self.cfg.hall, summary = self:summary(), generators = self:generators(),
-           alarmCount = #self.alarms }
+           alarmCount = #self.alarms, update = self.updater and self.updater:summary() or nil }
 end
 
 ----------------------------------------------------------------------
@@ -82,7 +83,11 @@ end
 function Hall:options()
   return {
     getStatus = function() return self:status() end,
-    onCommand = function(action)
+    onCommand = function(action, params)
+      if self.updater then
+        local handled, ok, info = self.updater:command(action, params)
+        if handled then return ok, info end
+      end
       if action == "PING" then return true, "PONG" end
       return false, "UNSUPPORTED"
     end,
@@ -111,6 +116,12 @@ local function draw(hall)
     local g = gens[id]
     print(("%-6s %-10s %4d kW %5.1f C"):format(id, g.opState, g.power, g.temperature))
   end
+  local u = hall.updater and hall.updater:summary()
+  if u and (u.installing or u.available) then
+    print("")
+    print(u.installing and "Update wird installiert ..."
+      or ("Update %s verfuegbar (%s): 'update'"):format(tostring(u.latest), u.mode))
+  end
   if #hall.alarms > 0 then
     print("")
     for i = 1, math.min(3, #hall.alarms) do
@@ -133,6 +144,7 @@ function M.run(cfg)
   logger.info("Wired Modem erkannt: " .. modem)
 
   local hall = M.new(cfg)
+  hall.updater = updater.new(cfg, { log = logger })   -- Halle darf jederzeit neu starten
   local node = network.new(cfg, hall:options())
   hall:attach(node)
 
@@ -143,7 +155,7 @@ function M.run(cfg)
       if not ok then logger.error("Anzeige: " .. tostring(e)) end
     end
   end
-  parallel.waitForAny(function() node:run() end, loop)
+  parallel.waitForAny(function() node:run() end, loop, function() hall.updater:loop() end)
 end
 
 return M
